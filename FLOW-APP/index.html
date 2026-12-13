@@ -1,0 +1,1491 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>نظام التدفق المزدوج — Galaxy A12</title>
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <style>
+    :root {
+      --bg: #05070a;
+      --panel: #0d131c;
+      --panel-2: #121b27;
+      --border: #203146;
+      --text: #f5f8fc;
+      --muted: #95a6bc;
+      --green: #1ee56b;
+      --yellow: #ffd230;
+      --red: #ff4757;
+      --blue: #2e9aff;
+      --orange: #ff8c3b;
+      --magenta: #e066ff;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+
+    .app {
+      width: 100%;
+      max-width: 480px;
+      height: 100dvh;
+      margin: 0 auto;
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      padding: calc(6px + env(safe-area-inset-top)) 8px calc(8px + env(safe-area-inset-bottom)) 8px;
+      gap: 6px;
+      overflow: hidden;
+    }
+
+    /* Header */
+    .header-title {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      font-size: clamp(14px, 4vw, 16px);
+      font-weight: 900;
+      letter-spacing: 0.3px;
+      color: var(--yellow);
+      padding: 2px 0;
+      flex-shrink: 0;
+    }
+
+    .header-title::before,
+    .header-title::after {
+      content: "";
+      height: 2px;
+      flex: 1;
+      max-width: 42px;
+      background: var(--blue);
+      border-radius: 2px;
+    }
+
+    .status-bar {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 6px 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .status-badge {
+      font-size: 12px;
+      font-weight: 900;
+      padding: 5px 9px;
+      border-radius: 8px;
+      background: rgba(255, 71, 87, 0.16);
+      color: var(--red);
+      white-space: nowrap;
+    }
+
+    .status-badge.online {
+      background: rgba(30, 229, 107, 0.16);
+      color: var(--green);
+    }
+
+    .status-badge.sim {
+      background: rgba(255, 210, 48, 0.18);
+      color: var(--yellow);
+    }
+
+    .top-actions {
+      display: flex;
+      gap: 6px;
+    }
+
+    .btn {
+      border: 1px solid var(--border);
+      background: var(--panel);
+      color: var(--text);
+      border-radius: 11px;
+      font-weight: 800;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: transform 0.08s ease;
+    }
+
+    .btn:active {
+      transform: scale(0.97);
+    }
+
+    .btn-sm {
+      font-size: 12px;
+      padding: 6px 9px;
+      border-radius: 8px;
+    }
+
+    .btn-green {
+      background: #0d2b1b;
+      border-color: var(--green);
+      color: var(--green);
+    }
+
+    .btn-blue {
+      background: #10253d;
+      border-color: var(--blue);
+      color: #ffffff;
+    }
+
+    .btn-yellow {
+      background: #2b230b;
+      border-color: var(--yellow);
+      color: var(--yellow);
+    }
+
+    .btn-red {
+      background: #331016;
+      border-color: var(--red);
+      color: #ffffff;
+    }
+
+    /* Pages */
+    .page {
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+    }
+
+    .page.active {
+      display: flex;
+    }
+
+    /* Flow cards */
+    .flow-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1.5px solid var(--border);
+      border-radius: 14px;
+      padding: 7px 6px;
+    }
+
+    .card-f1 {
+      border-color: rgba(30, 229, 107, 0.72);
+    }
+
+    .card-f1.alarm-card {
+      border-color: var(--red);
+      background: #220b10;
+    }
+
+    .card-f2 {
+      border-color: rgba(255, 210, 48, 0.72);
+    }
+
+    .card-label {
+      text-align: center;
+      font-size: clamp(11px, 3.2vw, 13px);
+      font-weight: 900;
+      letter-spacing: 0.2px;
+    }
+
+    .f1-color { color: var(--green); }
+    .f2-color { color: var(--yellow); }
+    .df-color { color: var(--blue); }
+
+    .flow-val {
+      text-align: center;
+      font-size: clamp(26px, 8vw, 34px);
+      font-weight: 900;
+      line-height: 1.08;
+      margin-top: 3px;
+      font-variant-numeric: tabular-nums;
+      direction: ltr;
+    }
+
+    .flow-unit {
+      text-align: center;
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 1px;
+      font-weight: 700;
+    }
+
+    .divider {
+      height: 1px;
+      background: var(--border);
+      margin: 5px 0;
+    }
+
+    .total-val {
+      text-align: center;
+      font-size: clamp(18px, 5.2vw, 22px);
+      font-weight: 900;
+      margin-top: 1px;
+      font-variant-numeric: tabular-nums;
+      direction: ltr;
+    }
+
+    /* Center monitor card */
+    .monitor-card {
+      background: var(--panel);
+      border: 1.5px solid var(--border);
+      border-radius: 14px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      flex: 1;
+      min-height: 0;
+      justify-content: space-between;
+    }
+
+    .monitor-card.alarm-active {
+      border-color: var(--red);
+    }
+
+    .banner-box {
+      border-radius: 10px;
+      padding: 6px 10px;
+      text-align: center;
+      font-weight: 900;
+      font-size: clamp(16px, 4.6vw, 19px);
+      background: var(--panel-2);
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+    }
+
+    .banner-box.alarm {
+      background: #3a1017;
+      color: #ffffff;
+      font-size: 14px;
+    }
+
+    .slider-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      flex-shrink: 0;
+    }
+
+    .slider-track {
+      position: relative;
+      height: 9px;
+      background: #243244;
+      border-radius: 999px;
+      margin: 2px 0;
+    }
+
+    .slider-thumb {
+      position: absolute;
+      top: -5px;
+      width: 19px;
+      height: 19px;
+      margin-left: -9.5px;
+      border-radius: 6px;
+      background: #ffffff;
+      border: 2px solid #000000;
+      left: 50%;
+      transition: left 0.18s ease;
+    }
+
+    .slider-labels {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 900;
+      direction: ltr;
+    }
+
+    /* Three Taller Tanks with Scale */
+    .tanks-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      align-items: stretch;
+      flex: 1;
+      min-height: 0;
+      padding-top: 2px;
+    }
+
+    .tank-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      height: 100%;
+      min-height: 0;
+    }
+
+    .tank-title {
+      font-size: clamp(10px, 2.8vw, 11px);
+      font-weight: 900;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .tank-row {
+      display: flex;
+      align-items: stretch;
+      gap: 4px;
+      width: 100%;
+      justify-content: center;
+      flex: 1;
+      min-height: clamp(88px, 16vh, 132px);
+      direction: ltr;
+    }
+
+    .tank-scale {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      font-size: 9px;
+      font-weight: 800;
+      color: var(--muted);
+      line-height: 1;
+      padding: 1px 0;
+      font-variant-numeric: tabular-nums;
+      text-align: right;
+      user-select: none;
+    }
+
+    .tank {
+      position: relative;
+      flex: 1;
+      max-width: 82px;
+      height: 100%;
+      border: 2px solid #ffffff;
+      border-radius: 11px;
+      background: var(--panel-2);
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .tank-ticks {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      pointer-events: none;
+      background-image:
+        linear-gradient(to right, rgba(255, 255, 255, 0.35) 7px, transparent 7px),
+        linear-gradient(to right, rgba(255, 255, 255, 0.25) 5px, transparent 5px),
+        linear-gradient(to right, rgba(255, 255, 255, 0.35) 7px, transparent 7px),
+        linear-gradient(to right, rgba(255, 255, 255, 0.25) 5px, transparent 5px);
+      background-size: 100% 1px;
+      background-position: 0 20%, 0 40%, 0 60%, 0 80%;
+      background-repeat: no-repeat;
+    }
+
+    .tank-1 {
+      border-color: var(--green);
+    }
+
+    .tank-df {
+      border-color: var(--blue);
+    }
+
+    .tank-2 {
+      border-color: var(--yellow);
+    }
+
+    .tank-fill {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 61%;
+      transition: height 0.2s ease;
+    }
+
+    .tank-fill-1 {
+      background: rgba(30, 229, 107, 0.68);
+    }
+
+    .tank-fill-df {
+      background: rgba(46, 154, 255, 0.72);
+    }
+
+    .tank-fill-2 {
+      background: rgba(255, 210, 48, 0.68);
+    }
+
+    .tank-text {
+      position: relative;
+      z-index: 2;
+      font-size: clamp(16px, 4.6vw, 21px);
+      font-weight: 900;
+      color: #ffffff;
+      text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
+      font-variant-numeric: tabular-nums;
+      direction: ltr;
+    }
+
+    /* Switches */
+    .sw-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .sw-btn {
+      height: 42px;
+      border-radius: 11px;
+      font-size: clamp(11px, 3vw, 13px);
+      font-weight: 900;
+      border: 1.5px solid var(--border);
+      background: var(--panel);
+      color: var(--text);
+      cursor: pointer;
+      padding: 0 2px;
+    }
+
+    .sw-btn.on {
+      background: #0d2b1b;
+      border-color: var(--green);
+      color: var(--green);
+    }
+
+    /* Bottom row */
+    .bottom-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      flex-shrink: 0;
+      margin-top: auto;
+    }
+
+    .btn-md {
+      height: 44px;
+      font-size: 15px;
+    }
+
+    /* Menu list */
+    .menu-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .menu-item {
+      height: 48px;
+      font-size: 16px;
+      justify-content: flex-start;
+      padding: 0 14px;
+    }
+
+    /* Calibration rows */
+    .cal-row {
+      background: var(--panel);
+      border: 1.5px solid var(--border);
+      border-radius: 13px;
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+    }
+
+    .cal-name {
+      font-size: 16px;
+      font-weight: 900;
+    }
+
+    .cal-val {
+      font-size: 20px;
+      font-weight: 900;
+      font-variant-numeric: tabular-nums;
+      direction: ltr;
+    }
+
+    /* Numpad */
+    .numpad-display {
+      background: var(--panel);
+      border: 1.5px solid var(--blue);
+      border-radius: 13px;
+      padding: 10px;
+      text-align: center;
+      font-size: 26px;
+      font-weight: 900;
+      font-variant-numeric: tabular-nums;
+      direction: ltr;
+    }
+
+    .numpad-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      direction: ltr;
+      flex: 1;
+    }
+
+    .num-key {
+      min-height: 48px;
+      font-size: 22px;
+      font-weight: 900;
+    }
+
+    /* Alarm page */
+    .alarm-status-card {
+      border-radius: 14px;
+      padding: 14px 12px;
+      text-align: center;
+      background: var(--panel);
+      border: 1.5px solid var(--border);
+    }
+
+    .alarm-status-card.alert {
+      background: #3a1017;
+      border-color: var(--red);
+    }
+
+    .alarm-title {
+      font-size: 24px;
+      font-weight: 900;
+    }
+
+    .alarm-sub {
+      font-size: 14px;
+      margin-top: 4px;
+      color: var(--muted);
+      font-weight: 700;
+    }
+
+    .alarm-status-card.alert .alarm-sub {
+      color: #ffffff;
+    }
+
+    /* System page */
+    .sys-top-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .info-box {
+      background: var(--panel);
+      border: 1.5px solid var(--border);
+      border-radius: 12px;
+      padding: 8px 6px;
+      text-align: center;
+      font-weight: 900;
+      font-size: 14px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .field-group {
+      background: var(--panel);
+      border: 1.5px solid var(--border);
+      border-radius: 12px;
+      padding: 9px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .field-group label {
+      font-size: 12px;
+      color: var(--muted);
+      font-weight: 800;
+    }
+
+    .input {
+      width: 100%;
+      background: var(--panel-2);
+      border: 1.5px solid var(--border);
+      border-radius: 9px;
+      padding: 8px 10px;
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+      direction: ltr;
+      text-align: left;
+    }
+
+    .input:focus {
+      border-color: var(--blue);
+    }
+
+    .sched-box {
+      background: var(--panel);
+      border: 1.5px solid var(--border);
+      border-radius: 12px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .sched-header {
+      font-size: 13px;
+      font-weight: 900;
+      text-align: center;
+    }
+
+    .sched-row-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+
+    .sched-row-2 {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
+    }
+
+    .sched-pick-btn {
+      height: 38px;
+      font-size: 13px;
+      font-weight: 900;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .sched-note {
+      font-size: 11px;
+      color: var(--muted);
+      text-align: center;
+      font-weight: 700;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="header-title">نظام التدفق المزدوج</div>
+
+    <div class="status-bar">
+      <span id="connBadge" class="status-badge">جاهز</span>
+      <div class="top-actions">
+        <button class="btn btn-sm btn-green" onclick="openPage('main')">الرئيسية</button>
+        <button id="pageBadgeBtn" class="btn btn-sm btn-blue" onclick="openPage('menu')">الصفحات: الرئيسية</button>
+      </div>
+    </div>
+
+    <!-- الصفحة 1: الرئيسية -->
+    <section id="page-main" class="page active">
+      <div class="flow-grid">
+        <div id="f1Card" class="card card-f1">
+          <div id="f1CardLabel" class="card-label f1-color">مقياس التدفق 1</div>
+          <div id="flow1Val" class="flow-val f1-color">12.45</div>
+          <div class="flow-unit">لتر/دقيقة</div>
+          <div class="divider"></div>
+          <div id="t1CardLabel" class="card-label f1-color">الإجمالي 1</div>
+          <div id="total1Val" class="total-val f1-color">0.00L</div>
+        </div>
+
+        <div class="card card-f2">
+          <div class="card-label f2-color">مقياس التدفق 2</div>
+          <div id="flow2Val" class="flow-val f2-color">10.20</div>
+          <div class="flow-unit">لتر/دقيقة</div>
+          <div class="divider"></div>
+          <div class="card-label f2-color">الإجمالي 2</div>
+          <div id="total2Val" class="total-val f2-color">0.00L</div>
+        </div>
+      </div>
+
+      <div id="monitorCard" class="monitor-card">
+        <div id="bannerBox" class="banner-box f1-color">الفرق: 2.25</div>
+
+        <div class="slider-wrap">
+          <div class="slider-track">
+            <div id="sliderThumb" class="slider-thumb"></div>
+          </div>
+          <div class="slider-labels">
+            <span class="f1-color">F1+</span>
+            <span style="color: var(--red);">F2+</span>
+          </div>
+        </div>
+
+        <div class="tanks-grid">
+          <div class="tank-item">
+            <div class="tank-title f1-color">خزان فلو 1</div>
+            <div class="tank-row">
+              <div class="tank-scale">
+                <span>100</span>
+                <span>75</span>
+                <span>50</span>
+                <span>25</span>
+                <span>0</span>
+              </div>
+              <div class="tank tank-1">
+                <div class="tank-ticks"></div>
+                <div id="tank1Fill" class="tank-fill tank-fill-1"></div>
+                <div id="tank1Text" class="tank-text">61%</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="tank-item">
+            <div class="tank-title df-color">DUAL FLOW</div>
+            <div class="tank-row">
+              <div class="tank-scale">
+                <span>100</span>
+                <span>75</span>
+                <span>50</span>
+                <span>25</span>
+                <span>0</span>
+              </div>
+              <div class="tank tank-df">
+                <div class="tank-ticks"></div>
+                <div id="tankDfFill" class="tank-fill tank-fill-df"></div>
+                <div id="tankDfText" class="tank-text">55%</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="tank-item">
+            <div class="tank-title f2-color">خزان فلو 2</div>
+            <div class="tank-row">
+              <div class="tank-scale">
+                <span>100</span>
+                <span>75</span>
+                <span>50</span>
+                <span>25</span>
+                <span>0</span>
+              </div>
+              <div class="tank tank-2">
+                <div class="tank-ticks"></div>
+                <div id="tank2Fill" class="tank-fill tank-fill-2"></div>
+                <div id="tank2Text" class="tank-text">48%</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="sw-grid">
+        <button id="sw1Btn" class="sw-btn" onclick="toggleSwitch(1)">مفتاح 1: 0</button>
+        <button id="sw2Btn" class="sw-btn" onclick="toggleSwitch(2)">مفتاح 2: 0</button>
+        <button id="sw3Btn" class="sw-btn" onclick="toggleSwitch(3)">مفتاح 3: 0</button>
+        <button id="sw4Btn" class="sw-btn" onclick="toggleSwitch(4)">مفتاح 4: 0</button>
+      </div>
+
+      <div class="bottom-row">
+        <button id="diffPolarityBtn" class="btn btn-md f1-color" style="border-color: var(--green);" onclick="toggleDiffPolarity()">بإشارة (+)</button>
+        <button class="btn btn-md btn-blue" onclick="openPage('menu')">جميع الصفحات &lt;&lt;</button>
+      </div>
+    </section>
+
+    <!-- الصفحة 2: معايرة 1 -->
+    <section id="page-cal1" class="page">
+      <div class="card-label f1-color" style="font-size: 16px;">معايرة التدفق 1</div>
+      <div class="cal-row" onclick="openNumPad('نقطة الضبط 1 (SP1)', 'setPoint1')">
+        <span class="cal-name" style="color: var(--orange);">نقطة الضبط (SP1)</span>
+        <span id="cal-sp1" class="cal-val">100.00</span>
+      </div>
+      <div class="cal-row" onclick="openNumPad('حد التدفق 1 (FR1)', 'flowRateCal1')">
+        <span class="cal-name f1-color">حد التدفق (FR1)</span>
+        <span id="cal-fr1" class="cal-val">10.00</span>
+      </div>
+      <div class="cal-row" onclick="openNumPad('معامل K1 (KF1)', 'kFactor1')">
+        <span class="cal-name" style="color: var(--magenta);">معامل K (KF1)</span>
+        <span id="cal-kf1" class="cal-val">7.50</span>
+      </div>
+      <button id="saveCal1Btn" class="btn btn-md btn-blue" onclick="saveCal(1)">حفظ المعايرة</button>
+      <div class="bottom-row">
+        <button class="btn btn-md btn-green" onclick="openPage('main')">الرئيسية</button>
+        <button class="btn btn-md btn-yellow" onclick="openPage('menu')">الصفحات</button>
+      </div>
+    </section>
+
+    <!-- الصفحة 3: معايرة 2 -->
+    <section id="page-cal2" class="page">
+      <div class="card-label f2-color" style="font-size: 16px;">معايرة التدفق 2</div>
+      <div class="cal-row" onclick="openNumPad('نقطة الضبط 2 (SP2)', 'setPoint2')">
+        <span class="cal-name" style="color: var(--orange);">نقطة الضبط (SP2)</span>
+        <span id="cal-sp2" class="cal-val">100.00</span>
+      </div>
+      <div class="cal-row" onclick="openNumPad('حد التدفق 2 (FR2)', 'flowRateCal2')">
+        <span class="cal-name f2-color">حد التدفق (FR2)</span>
+        <span id="cal-fr2" class="cal-val">10.00</span>
+      </div>
+      <div class="cal-row" onclick="openNumPad('معامل K2 (KF2)', 'kFactor2')">
+        <span class="cal-name" style="color: var(--magenta);">معامل K (KF2)</span>
+        <span id="cal-kf2" class="cal-val">7.50</span>
+      </div>
+      <button id="saveCal2Btn" class="btn btn-md btn-blue" onclick="saveCal(2)">حفظ المعايرة</button>
+      <div class="bottom-row">
+        <button class="btn btn-md btn-green" onclick="openPage('main')">الرئيسية</button>
+        <button class="btn btn-md btn-yellow" onclick="openPage('menu')">الصفحات</button>
+      </div>
+    </section>
+
+    <!-- صفحة لوحة الأرقام -->
+    <section id="page-numpad" class="page">
+      <div id="numpadTitle" class="card-label f2-color" style="font-size: 16px;">تعديل: SP1</div>
+      <div id="numpadDisplay" class="numpad-display">0</div>
+      <div class="numpad-grid">
+        <button class="btn num-key" onclick="padPress('7')">7</button>
+        <button class="btn num-key" onclick="padPress('8')">8</button>
+        <button class="btn num-key" onclick="padPress('9')">9</button>
+        <button class="btn num-key" onclick="padPress('4')">4</button>
+        <button class="btn num-key" onclick="padPress('5')">5</button>
+        <button class="btn num-key" onclick="padPress('6')">6</button>
+        <button class="btn num-key" onclick="padPress('1')">1</button>
+        <button class="btn num-key" onclick="padPress('2')">2</button>
+        <button class="btn num-key" onclick="padPress('3')">3</button>
+        <button class="btn num-key" onclick="padPress('.')">.</button>
+        <button class="btn num-key" onclick="padPress('0')">0</button>
+        <button class="btn num-key btn-red" onclick="padPress('<-')">&lt;-</button>
+      </div>
+      <div class="bottom-row">
+        <button class="btn btn-md btn-red" onclick="closeNumPad(false)">إلغاء</button>
+        <button class="btn btn-md btn-green" onclick="closeNumPad(true)">موافق</button>
+      </div>
+    </section>
+
+    <!-- الصفحة 4: الإنذار والتصفير -->
+    <section id="page-alarm" class="page">
+      <div class="card-label f2-color" style="font-size: 16px;">الإنذار والتصفير</div>
+      <div id="alarmCard" class="alarm-status-card">
+        <div id="alarmTitle" class="alarm-title f1-color">طبيعي</div>
+        <div id="alarmSub" class="alarm-sub">لا يوجد إنذار</div>
+      </div>
+
+      <button id="simToggleBtn" class="btn btn-md" onclick="toggleSim()">المحاكاة: متوقفة</button>
+      <button id="muteToggleBtn" class="btn btn-md" onclick="toggleMute()">كتم الجرس</button>
+
+      <div class="bottom-row" style="margin-top: 0;">
+        <button class="btn btn-md btn-green" onclick="resetChannel(1)">تصفير التدفق 1</button>
+        <button class="btn btn-md btn-yellow" onclick="resetChannel(2)">تصفير التدفق 2</button>
+      </div>
+      <div class="bottom-row">
+        <button class="btn btn-md btn-green" onclick="openPage('main')">الرئيسية</button>
+        <button class="btn btn-md btn-yellow" onclick="openPage('menu')">الصفحات</button>
+      </div>
+    </section>
+
+    <!-- الصفحة 5: النظام -->
+    <section id="page-system" class="page">
+      <div class="sys-top-grid">
+        <div id="clockBox" class="info-box">الخميس --:--:--</div>
+        <div id="devIdBox" class="info-box f1-color">841FE81B4734</div>
+      </div>
+
+      <!-- التصفير الأسبوعي التلقائي للتدفق 1 -->
+      <div class="sched-box" style="border-color: rgba(30, 229, 107, 0.55);">
+        <div class="sched-header f1-color">التصفير الأسبوعي — التدفق 1</div>
+        <button id="f1SchedToggleBtn" class="btn sched-pick-btn" onclick="toggleSchedule(1)">
+          التصفير الأسبوعي F1: متوقف
+        </button>
+        <div class="sched-row-3">
+          <button id="f1DayBtn" class="btn sched-pick-btn btn-green" onclick="cycleScheduleField(1, 'day')">الأحد</button>
+          <button id="f1HourBtn" class="btn sched-pick-btn" onclick="cycleScheduleField(1, 'hour')">ساعة: 12</button>
+          <button id="f1MinBtn" class="btn sched-pick-btn" onclick="cycleScheduleField(1, 'minute')">دقيقة: 00</button>
+        </div>
+        <div id="f1SchedSummary" class="sched-note">التصفير التلقائي: متوقف</div>
+      </div>
+
+      <!-- التصفير اليومي التلقائي للتدفق 2 -->
+      <div class="sched-box" style="border-color: rgba(255, 210, 48, 0.55);">
+        <div class="sched-header f2-color">التصفير اليومي — التدفق 2</div>
+        <button id="f2SchedToggleBtn" class="btn sched-pick-btn" onclick="toggleSchedule(2)">
+          التصفير اليومي F2: متوقف
+        </button>
+        <div class="sched-row-2">
+          <button id="f2HourBtn" class="btn sched-pick-btn btn-yellow" onclick="cycleScheduleField(2, 'hour')">ساعة: 12</button>
+          <button id="f2MinBtn" class="btn sched-pick-btn btn-yellow" onclick="cycleScheduleField(2, 'minute')">دقيقة: 00</button>
+        </div>
+        <div id="f2SchedSummary" class="sched-note">التصفير التلقائي: متوقف</div>
+      </div>
+
+      <div class="field-group">
+        <label>خادم MQTT (WSS / WS)</label>
+        <input id="brokerInput" class="input" type="text" value="wss://broker.hivemq.com:8884/mqtt" />
+        <button class="btn sched-pick-btn btn-yellow" onclick="connectMqtt()">اتصال بـ MQTT</button>
+      </div>
+
+      <div class="bottom-row">
+        <button class="btn btn-md btn-green" onclick="openPage('main')">الرئيسية</button>
+        <button class="btn btn-md btn-yellow" onclick="openPage('menu')">الصفحات</button>
+      </div>
+    </section>
+
+    <!-- الصفحة 6: القائمة -->
+    <section id="page-menu" class="page">
+      <div class="card-label f2-color" style="font-size: 16px;">اختر الصفحة</div>
+      <div class="menu-list">
+        <button class="btn menu-item btn-green" onclick="openPage('main')">1. الشاشة الرئيسية</button>
+        <button class="btn menu-item" style="border-color: var(--orange); color: var(--orange);" onclick="openPage('cal1')">2. معايرة التدفق 1</button>
+        <button class="btn menu-item btn-yellow" onclick="openPage('cal2')">3. معايرة التدفق 2</button>
+        <button class="btn menu-item" style="border-color: var(--red); color: var(--red);" onclick="openPage('alarm')">4. الإنذار والتصفير</button>
+        <button class="btn menu-item btn-blue" onclick="openPage('system')">5. النظام</button>
+      </div>
+      <button class="btn btn-md btn-green" style="margin-top: auto;" onclick="openPage('main')">العودة للرئيسية</button>
+    </section>
+  </div>
+
+  <script>
+    const DAYS = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
+    const STORAGE_KEY = "dual_flow_a12_state_v3";
+
+    const state = {
+      deviceId: "841FE81B4734",
+      flow1: 12.45,
+      flow2: 10.20,
+      total1: 0.0,
+      total2: 0.0,
+      tank1Percent: 61,
+      tankDfPercent: 55,
+      tank2Percent: 48,
+      hasExplicitDfTank: false,
+      swich1: false,
+      swich2: false,
+      swich3: false,
+      swich4: false,
+      signedDiff: true,
+      setPoint1: 100.0,
+      flowRateCal1: 10.0,
+      kFactor1: 7.5,
+      setPoint2: 100.0,
+      flowRateCal2: 10.0,
+      kFactor2: 7.5,
+      simMode: false,
+      muted: false,
+      connStatus: "READY",
+      sched1: { enabled: false, day: 0, hour: 12, minute: 0, lastStamp: "" },
+      sched2: { enabled: false, hour: 12, minute: 0, lastStamp: "" }
+    };
+
+    let currentPage = "main";
+    let returnFromNumpadPage = "cal1";
+    let padKeyField = null;
+    let padBuffer = "0";
+    let mqttClient = null;
+    let lastPublishedF1Alarm = null;
+
+    function saveLocal() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          setPoint1: state.setPoint1,
+          flowRateCal1: state.flowRateCal1,
+          kFactor1: state.kFactor1,
+          setPoint2: state.setPoint2,
+          flowRateCal2: state.flowRateCal2,
+          kFactor2: state.kFactor2,
+          signedDiff: state.signedDiff,
+          sched1: state.sched1,
+          sched2: state.sched2,
+          broker: document.getElementById("brokerInput").value
+        }));
+      } catch (_) {}
+    }
+
+    function loadLocal() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return;
+        const saved = JSON.parse(raw);
+        if (typeof saved.setPoint1 === "number") state.setPoint1 = saved.setPoint1;
+        if (typeof saved.flowRateCal1 === "number") state.flowRateCal1 = saved.flowRateCal1;
+        if (typeof saved.kFactor1 === "number") state.kFactor1 = saved.kFactor1;
+        if (typeof saved.setPoint2 === "number") state.setPoint2 = saved.setPoint2;
+        if (typeof saved.flowRateCal2 === "number") state.flowRateCal2 = saved.flowRateCal2;
+        if (typeof saved.kFactor2 === "number") state.kFactor2 = saved.kFactor2;
+        if (typeof saved.signedDiff === "boolean") state.signedDiff = saved.signedDiff;
+        if (saved.sched1) state.sched1 = { ...state.sched1, ...saved.sched1 };
+        if (saved.sched2) state.sched2 = { ...state.sched2, ...saved.sched2 };
+        if (typeof saved.broker === "string" && saved.broker.trim()) {
+          document.getElementById("brokerInput").value = saved.broker;
+        }
+      } catch (_) {}
+    }
+
+    function openPage(page) {
+      currentPage = page;
+      document.querySelectorAll(".page").forEach((el) => el.classList.remove("active"));
+      const target = document.getElementById("page-" + page);
+      if (target) target.classList.add("active");
+
+      const badgeMap = {
+        main: "الرئيسية",
+        cal1: "معايرة 1",
+        cal2: "معايرة 2",
+        numpad: "تعديل",
+        alarm: "الإنذار",
+        system: "النظام",
+        menu: "القائمة"
+      };
+      document.getElementById("pageBadgeBtn").textContent = "الصفحات: " + (badgeMap[page] || "الرئيسية");
+      renderAll();
+    }
+
+    function isFlow1OverFr() {
+      return state.flowRateCal1 > 0 && state.flow1 > state.flowRateCal1;
+    }
+
+    function isFlow1OverSp() {
+      return state.setPoint1 > 0 && state.total1 >= state.setPoint1;
+    }
+
+    function isFlow1AlarmActive() {
+      return isFlow1OverFr() || isFlow1OverSp();
+    }
+
+    function getFlow1AlarmReason() {
+      if (isFlow1OverFr() && isFlow1OverSp()) return "إنذار: تجاوز تدفق وإجمالي 1!";
+      if (isFlow1OverFr()) return "إنذار: التدفق 1 أكبر من الحد!";
+      if (isFlow1OverSp()) return "إنذار: الإجمالي 1 بلغ نقطة الضبط!";
+      return "";
+    }
+
+    function getAlarmMessage() {
+      const f1Msg = getFlow1AlarmReason();
+      const overFr2 = state.flowRateCal2 > 0 && state.flow2 > state.flowRateCal2;
+      const overSp2 = state.setPoint2 > 0 && state.total2 >= state.setPoint2;
+
+      if (f1Msg && (overFr2 || overSp2)) return "إنذار: تنبيه في التدفق 1 و 2!";
+      if (f1Msg) return f1Msg;
+      if (overFr2 && overSp2) return "إنذار: تجاوز تدفق وإجمالي 2!";
+      if (overFr2) return "إنذار: التدفق 2 أكبر من الحد!";
+      if (overSp2) return "إنذار: الإجمالي 2 بلغ نقطة الضبط!";
+      return "";
+    }
+
+    function publishCommand(obj) {
+      if (mqttClient && mqttClient.connected) {
+        mqttClient.publish(`flowmeter/${state.deviceId}/command`, JSON.stringify(obj));
+      }
+    }
+
+    function syncFlow1AlarmToMqtt() {
+      const f1Alarm = isFlow1AlarmActive();
+      const reason = getFlow1AlarmReason();
+      if (f1Alarm !== lastPublishedF1Alarm) {
+        lastPublishedF1Alarm = f1Alarm;
+        if (mqttClient && mqttClient.connected) {
+          mqttClient.publish(
+            `flowmeter/${state.deviceId}/alarm`,
+            JSON.stringify({
+              flow1Alarm: f1Alarm,
+              overFr1: isFlow1OverFr(),
+              overSp1: isFlow1OverSp(),
+              muted: state.muted,
+              message: reason
+            })
+          );
+        }
+      }
+    }
+
+    function toggleSwitch(num) {
+      const key = "swich" + num;
+      state[key] = !state[key];
+      publishCommand({ [key]: state[key] });
+      renderMain();
+    }
+
+    function toggleDiffPolarity() {
+      state.signedDiff = !state.signedDiff;
+      saveLocal();
+      renderMain();
+    }
+
+    function resetChannel(ch, resetMode = "manual") {
+      if (ch === 1 || ch === 0) {
+        state.total1 = 0.0;
+        state.swich1 = false;
+      }
+      if (ch === 2 || ch === 0) {
+        state.total2 = 0.0;
+        state.swich2 = false;
+      }
+      if (ch === 1) {
+        publishCommand(resetMode === "weekly" ? { autoWeeklyResetFlow1: true } : { resetFlow1: true });
+      } else if (ch === 2) {
+        publishCommand(resetMode === "day" ? { autoDayResetFlow2: true } : { resetFlow2: true });
+      } else {
+        publishCommand({ resetTotals: true });
+      }
+      syncFlow1AlarmToMqtt();
+      renderAll();
+    }
+
+    function toggleSchedule(ch) {
+      const sc = ch === 1 ? state.sched1 : state.sched2;
+      sc.enabled = !sc.enabled;
+      sc.lastStamp = "";
+      saveLocal();
+      renderSystem();
+    }
+
+    function cycleScheduleField(ch, field) {
+      const sc = ch === 1 ? state.sched1 : state.sched2;
+      if (field === "day" && ch === 1) sc.day = (sc.day + 1) % 7;
+      else if (field === "hour") sc.hour = (sc.hour + 1) % 24;
+      else if (field === "minute") sc.minute = (sc.minute + 1) % 60;
+      sc.lastStamp = "";
+      saveLocal();
+      renderSystem();
+    }
+
+    function checkAutoResets() {
+      const now = new Date();
+      const day = now.getDay();
+      const hour = now.getHours();
+      const minute = now.getMinutes();
+      const dayKey = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
+      const stamp = `${dayKey}-${hour}-${minute}`;
+
+      if (state.sched1.enabled &&
+          day === state.sched1.day &&
+          hour === state.sched1.hour &&
+          minute === state.sched1.minute &&
+          state.sched1.lastStamp !== stamp) {
+        state.sched1.lastStamp = stamp;
+        saveLocal();
+        resetChannel(1, "weekly");
+      }
+
+      if (state.sched2.enabled &&
+          hour === state.sched2.hour &&
+          minute === state.sched2.minute &&
+          state.sched2.lastStamp !== dayKey) {
+        state.sched2.lastStamp = dayKey;
+        saveLocal();
+        resetChannel(2, "day");
+      }
+    }
+
+    function toggleSim() {
+      state.simMode = !state.simMode;
+      if (!state.simMode && (!mqttClient || !mqttClient.connected)) {
+        state.connStatus = "READY";
+      }
+      syncFlow1AlarmToMqtt();
+      renderAll();
+    }
+
+    function toggleMute() {
+      state.muted = !state.muted;
+      syncFlow1AlarmToMqtt();
+      renderAlarm();
+    }
+
+    function openNumPad(label, field) {
+      returnFromNumpadPage = currentPage;
+      padKeyField = field;
+      padBuffer = Number(state[field] || 0).toFixed(2);
+      document.getElementById("numpadTitle").textContent = "تعديل: " + label;
+      document.getElementById("numpadDisplay").textContent = padBuffer;
+      openPage("numpad");
+    }
+
+    function padPress(key) {
+      if (key === "<-") {
+        padBuffer = padBuffer.length > 1 ? padBuffer.slice(0, -1) : "0";
+      } else if (key === ".") {
+        if (!padBuffer.includes(".")) padBuffer += ".";
+      } else {
+        padBuffer = padBuffer === "0" ? key : padBuffer + key;
+      }
+      document.getElementById("numpadDisplay").textContent = padBuffer;
+    }
+
+    function closeNumPad(save) {
+      if (save && padKeyField) {
+        const parsed = parseFloat(padBuffer);
+        state[padKeyField] = Number.isFinite(parsed) ? parsed : 0;
+        saveLocal();
+        syncFlow1AlarmToMqtt();
+      }
+      openPage(returnFromNumpadPage);
+    }
+
+    function saveCal(flowNum) {
+      saveLocal();
+      syncFlow1AlarmToMqtt();
+      publishCommand({
+        setPoint1: state.setPoint1,
+        flowRateCal1: state.flowRateCal1,
+        kFactor1: state.kFactor1,
+        setPoint2: state.setPoint2,
+        flowRateCal2: state.flowRateCal2,
+        kFactor2: state.kFactor2
+      });
+      const btn = document.getElementById(flowNum === 1 ? "saveCal1Btn" : "saveCal2Btn");
+      const oldText = btn.textContent;
+      btn.textContent = "تم الحفظ!";
+      setTimeout(() => { btn.textContent = oldText; }, 500);
+    }
+
+    function connectMqtt() {
+      const url = document.getElementById("brokerInput").value.trim();
+      if (!url || typeof mqtt === "undefined") return;
+      saveLocal();
+      if (mqttClient) mqttClient.end(true);
+
+      state.connStatus = "CONNECTING";
+      renderTop();
+
+      mqttClient = mqtt.connect(url, {
+        clientId: "WEB_DF_" + state.deviceId + "_" + Math.floor(Math.random() * 9999),
+        clean: true,
+        reconnectPeriod: 4000
+      });
+
+      mqttClient.on("connect", () => {
+        state.connStatus = "ONLINE";
+        mqttClient.subscribe(`flowmeter/${state.deviceId}/telemetry`);
+        lastPublishedF1Alarm = null;
+        syncFlow1AlarmToMqtt();
+        renderTop();
+      });
+
+      mqttClient.on("offline", () => {
+        state.connStatus = "OFFLINE";
+        renderTop();
+      });
+
+      mqttClient.on("error", () => {
+        state.connStatus = "OFFLINE";
+        renderTop();
+      });
+
+      mqttClient.on("message", (topic, message) => {
+        try {
+          const data = JSON.parse(message.toString());
+          if (typeof data.flow1 === "number") state.flow1 = data.flow1;
+          if (typeof data.flow2 === "number") state.flow2 = data.flow2;
+          if (typeof data.total1 === "number") state.total1 = data.total1;
+          if (typeof data.total2 === "number") state.total2 = data.total2;
+
+          if (typeof data.tank1Percent === "number") {
+            state.tank1Percent = Math.max(0, Math.min(100, data.tank1Percent));
+          } else if (typeof data.tankPercent === "number") {
+            state.tank1Percent = Math.max(0, Math.min(100, data.tankPercent));
+          }
+
+          if (typeof data.tank2Percent === "number") {
+            state.tank2Percent = Math.max(0, Math.min(100, data.tank2Percent));
+          }
+
+          if (typeof data.dualFlowPercent === "number") {
+            state.hasExplicitDfTank = true;
+            state.tankDfPercent = Math.max(0, Math.min(100, data.dualFlowPercent));
+          } else if (typeof data.tank3Percent === "number") {
+            state.hasExplicitDfTank = true;
+            state.tankDfPercent = Math.max(0, Math.min(100, data.tank3Percent));
+          } else if (!state.hasExplicitDfTank) {
+            state.tankDfPercent = Math.round((state.tank1Percent + state.tank2Percent) / 2);
+          }
+
+          if (typeof data.swich1 === "boolean") state.swich1 = data.swich1;
+          if (typeof data.swich2 === "boolean") state.swich2 = data.swich2;
+          if (typeof data.swich3 === "boolean") state.swich3 = data.swich3;
+          if (typeof data.swich4 === "boolean") state.swich4 = data.swich4;
+          syncFlow1AlarmToMqtt();
+          renderAll();
+        } catch (_) {}
+      });
+    }
+
+    function pad2(n) {
+      return String(n).padStart(2, "0");
+    }
+
+    function renderTop() {
+      const badge = document.getElementById("connBadge");
+      badge.classList.remove("online", "sim");
+      const statusMap = {
+        READY: "جاهز",
+        CONNECTING: "جاري الاتصال...",
+        ONLINE: "متصل",
+        OFFLINE: "غير متصل"
+      };
+      if (state.simMode) {
+        badge.textContent = "محاكاة";
+        badge.classList.add("sim");
+      } else if (state.connStatus === "ONLINE") {
+        badge.textContent = statusMap.ONLINE;
+        badge.classList.add("online");
+      } else {
+        badge.textContent = statusMap[state.connStatus] || state.connStatus;
+      }
+    }
+
+    function renderMain() {
+      const f1Alarm = isFlow1AlarmActive();
+      const alarmMsg = getAlarmMessage();
+
+      document.getElementById("flow1Val").textContent = state.flow1.toFixed(2);
+      document.getElementById("flow2Val").textContent = state.flow2.toFixed(2);
+      document.getElementById("total1Val").textContent = state.total1.toFixed(2) + "L";
+      document.getElementById("total2Val").textContent = state.total2.toFixed(2) + "L";
+
+      const f1Card = document.getElementById("f1Card");
+      f1Card.classList.toggle("alarm-card", f1Alarm);
+      document.getElementById("monitorCard").classList.toggle("alarm-active", Boolean(alarmMsg));
+
+      const banner = document.getElementById("bannerBox");
+      const rawDiff = state.flow1 - state.flow2;
+      const shownDiff = state.signedDiff ? rawDiff : Math.abs(rawDiff);
+
+      if (alarmMsg) {
+        banner.textContent = alarmMsg;
+        banner.className = "banner-box alarm";
+      } else {
+        const prefix = state.signedDiff && shownDiff > 0 ? "+" : "";
+        banner.textContent = `الفرق: ${prefix}${shownDiff.toFixed(2)}`;
+        banner.className = "banner-box " + (rawDiff >= 0 ? "f1-color" : "f2-color");
+      }
+
+      const norm = Math.max(-1, Math.min(1, rawDiff / 20));
+      const thumbPct = 50 - norm * 42;
+      document.getElementById("sliderThumb").style.left = thumbPct + "%";
+
+      const pct1 = Math.max(0, Math.min(100, Math.round(state.tank1Percent)));
+      document.getElementById("tank1Fill").style.height = pct1 + "%";
+      document.getElementById("tank1Text").textContent = pct1 + "%";
+
+      const pctDf = Math.max(0, Math.min(100, Math.round(state.tankDfPercent)));
+      document.getElementById("tankDfFill").style.height = pctDf + "%";
+      document.getElementById("tankDfText").textContent = pctDf + "%";
+
+      const pct2 = Math.max(0, Math.min(100, Math.round(state.tank2Percent)));
+      document.getElementById("tank2Fill").style.height = pct2 + "%";
+      document.getElementById("tank2Text").textContent = pct2 + "%";
+
+      for (let i = 1; i <= 4; i++) {
+        const on = Boolean(state["swich" + i]);
+        const btn = document.getElementById("sw" + i + "Btn");
+        btn.textContent = `مفتاح ${i}: ${on ? 1 : 0}`;
+        btn.classList.toggle("on", on);
+      }
+
+      const polBtn = document.getElementById("diffPolarityBtn");
+      if (state.signedDiff) {
+        polBtn.textContent = "بإشارة (+)";
+        polBtn.className = "btn btn-md f1-color";
+        polBtn.style.borderColor = "var(--green)";
+      } else {
+        polBtn.textContent = "مطلق (|x|)";
+        polBtn.className = "btn btn-md f2-color";
+        polBtn.style.borderColor = "var(--yellow)";
+      }
+    }
+
+    function renderCal() {
+      document.getElementById("cal-sp1").textContent = state.setPoint1.toFixed(2);
+      document.getElementById("cal-fr1").textContent = state.flowRateCal1.toFixed(2);
+      document.getElementById("cal-kf1").textContent = state.kFactor1.toFixed(2);
+
+      document.getElementById("cal-sp2").textContent = state.setPoint2.toFixed(2);
+      document.getElementById("cal-fr2").textContent = state.flowRateCal2.toFixed(2);
+      document.getElementById("cal-kf2").textContent = state.kFactor2.toFixed(2);
+    }
+
+    function renderAlarm() {
+      const msg = getAlarmMessage();
+      const card = document.getElementById("alarmCard");
+      const title = document.getElementById("alarmTitle");
+      const sub = document.getElementById("alarmSub");
+
+      card.classList.toggle("alert", Boolean(msg));
+      if (msg) {
+        title.textContent = "تنبيه!";
+        title.className = "alarm-title";
+        title.style.color = "#ffffff";
+        sub.textContent = msg;
+      } else {
+        title.textContent = "طبيعي";
+        title.className = "alarm-title f1-color";
+        title.style.color = "";
+        sub.textContent = "لا يوجد إنذار";
+      }
+
+      const simBtn = document.getElementById("simToggleBtn");
+      simBtn.textContent = "المحاكاة: " + (state.simMode ? "مفعّلة" : "متوقفة");
+      simBtn.className = "btn btn-md " + (state.simMode ? "btn-yellow" : "");
+
+      const muteBtn = document.getElementById("muteToggleBtn");
+      muteBtn.textContent = state.muted ? "الجرس: مكتوم" : "كتم الجرس";
+      muteBtn.className = "btn btn-md " + (state.muted ? "btn-red" : "");
+    }
+
+    function renderSystem() {
+      const now = new Date();
+      document.getElementById("clockBox").textContent =
+        `${DAYS[now.getDay()]} ${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())}`;
+      document.getElementById("devIdBox").textContent = state.deviceId;
+
+      const s1 = state.sched1;
+      const f1Toggle = document.getElementById("f1SchedToggleBtn");
+      f1Toggle.textContent = "التصفير الأسبوعي F1: " + (s1.enabled ? "مفعّل" : "متوقف");
+      f1Toggle.className = "btn sched-pick-btn " + (s1.enabled ? "btn-green" : "");
+      document.getElementById("f1DayBtn").textContent = DAYS[s1.day];
+      document.getElementById("f1HourBtn").textContent = "ساعة: " + pad2(s1.hour);
+      document.getElementById("f1MinBtn").textContent = "دقيقة: " + pad2(s1.minute);
+      document.getElementById("f1SchedSummary").textContent = s1.enabled
+        ? `التصفير التلقائي: كل ${DAYS[s1.day]} الساعة ${pad2(s1.hour)}:${pad2(s1.minute)}`
+        : "التصفير التلقائي: متوقف";
+
+      const s2 = state.sched2;
+      const f2Toggle = document.getElementById("f2SchedToggleBtn");
+      f2Toggle.textContent = "التصفير اليومي F2: " + (s2.enabled ? "مفعّل" : "متوقف");
+      f2Toggle.className = "btn sched-pick-btn " + (s2.enabled ? "btn-yellow" : "");
+      document.getElementById("f2HourBtn").textContent = "ساعة: " + pad2(s2.hour);
+      document.getElementById("f2MinBtn").textContent = "دقيقة: " + pad2(s2.minute);
+      document.getElementById("f2SchedSummary").textContent = s2.enabled
+        ? `التصفير التلقائي: يومياً الساعة ${pad2(s2.hour)}:${pad2(s2.minute)}`
+        : "التصفير التلقائي: متوقف";
+    }
+
+    function renderAll() {
+      renderTop();
+      renderMain();
+      renderCal();
+      renderAlarm();
+      renderSystem();
+    }
+
+    function tickSimulation() {
+      if (!state.simMode) return;
+      state.flow1 = Math.max(0, +(state.flow1 + (Math.random() - 0.48) * 1.4).toFixed(2));
+      state.flow2 = Math.max(0, +(state.flow2 + (Math.random() - 0.48) * 1.2).toFixed(2));
+      state.total1 = +(state.total1 + state.flow1 / 60).toFixed(2);
+      state.total2 = +(state.total2 + state.flow2 / 60).toFixed(2);
+      state.tank1Percent = Math.max(0, Math.min(100, +(state.tank1Percent + (Math.random() - 0.5) * 2).toFixed(0)));
+      state.tank2Percent = Math.max(0, Math.min(100, +(state.tank2Percent + (Math.random() - 0.5) * 2).toFixed(0)));
+      state.tankDfPercent = Math.round((state.tank1Percent + state.tank2Percent) / 2);
+      syncFlow1AlarmToMqtt();
+    }
+
+    loadLocal();
+    renderAll();
+
+    setInterval(() => {
+      checkAutoResets();
+      if (currentPage === "system") renderSystem();
+    }, 1000);
+
+    setInterval(() => {
+      if (state.simMode) {
+        tickSimulation();
+        renderAll();
+      }
+    }, 1000);
+  </script>
+</body>
+</html>
